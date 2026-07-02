@@ -1,26 +1,23 @@
-// --- 1. Import Dependencies ---
 const express = require('express');
 const puppeteer = require('puppeteer');
 const cors = require('cors');
 const mongoose = require('mongoose');
 const ScanResult = require('./models/ScanResult');
 
-// --- 2. Set up Express App ---
 const app = express();
 const PORT = 3001;
 
-// --- 3. Middleware ---
+// --- Middleware ---
 app.use(cors());
 app.use(express.json());
 
-// --- 4. Database Connection ---
 mongoose.connect('mongodb://127.0.0.1:27017/privacy_guard').then(() => {
     console.log("Connected to MongoDB");
 }).catch(err => {
     console.error("MongoDB connection error:", err);
 });
 
-// --- 5. Define Known Trackers & Helper functions ---
+// --- Define Known Trackers & Helper functions ---
 const TRACKER_WEIGHTS = {
     'google-analytics.com': 5,
     'googletagmanager.com': 5,
@@ -33,7 +30,7 @@ const TRACKER_WEIGHTS = {
 
 function calculateRiskScore(url, trackers, cookies, privacyPolicy) {
     let score = 10;
-    
+
     let trackerPenalty = 0;
     for (const tracker of trackers) {
         trackerPenalty += TRACKER_WEIGHTS[tracker] !== undefined ? TRACKER_WEIGHTS[tracker] : 8;
@@ -53,7 +50,7 @@ function calculateRiskScore(url, trackers, cookies, privacyPolicy) {
     return Math.max(0, Math.min(Math.round(score), 100));
 }
 
-// --- 6. Main '/analyze' endpoint ---
+// --- Main '/analyze' endpoint ---
 app.post('/analyze', async (req, res) => {
     const { url } = req.body;
 
@@ -62,16 +59,16 @@ app.post('/analyze', async (req, res) => {
     }
 
     try {
-        // --- A. Check MongoDB Cache ---
+        // ---  Check MongoDB Cache ---
         console.log(`Checking cache for: ${url}`);
         const existingRecord = await ScanResult.findOne({ url });
-        
+
         if (existingRecord) {
             // Check if record is younger than 24 hours
             const ONE_DAY_MS = 24 * 60 * 60 * 1000;
             const now = new Date();
             const age = now - existingRecord.scannedAt;
-            
+
             if (age < ONE_DAY_MS) {
                 console.log("Returning cached result.");
                 return res.json(existingRecord);
@@ -84,15 +81,15 @@ app.post('/analyze', async (req, res) => {
 
         let browser = null;
         try {
-            // --- B. Launch Puppeteer ---
+            // --- Launch Puppeteer ---
             browser = await puppeteer.launch({
-                 headless: "new"
+                headless: "new"
             });
             const page = await browser.newPage();
 
-            // --- C. Collect Data ---
+            // --- Collect Data ---
             const foundTrackers = new Set();
-            
+
             page.on('request', (request) => {
                 const requestUrl = request.url();
                 for (const tracker in TRACKER_WEIGHTS) {
@@ -105,12 +102,12 @@ app.post('/analyze', async (req, res) => {
             await page.goto(url, { waitUntil: 'networkidle2', timeout: 25000 });
             console.log("Page loaded successfully.");
 
-            // --- D. Analyze Cookies ---
+            // --- Analyze Cookies ---
             const cookies = await page.cookies();
             const siteHostname = new URL(url).hostname;
             const thirdPartyCookies = cookies.filter(cookie => !cookie.domain.includes(siteHostname)).length > 0;
 
-            // --- E. Find Privacy Policy Link ---
+            // --- Find Privacy Policy Link ---
             const privacyPolicy = await page.evaluate(() => {
                 const links = Array.from(document.querySelectorAll('a'));
                 for (const link of links) {
@@ -122,7 +119,7 @@ app.post('/analyze', async (req, res) => {
                 }
                 return { found: false, url: null };
             });
-            
+
             const trackersArray = Array.from(foundTrackers);
             const cookiesData = {
                 count: cookies.length,
@@ -132,8 +129,8 @@ app.post('/analyze', async (req, res) => {
             const riskScore = calculateRiskScore(url, trackersArray, cookiesData, privacyPolicy);
 
             console.log("Analysis complete.");
-            
-            // --- F. Save to MongoDB ---
+
+            // --- Save to MongoDB ---
             const newResult = await ScanResult.findOneAndUpdate(
                 { url },
                 {
@@ -147,7 +144,6 @@ app.post('/analyze', async (req, res) => {
                 { upsert: true, new: true } // Create if doesn't exist, replace if it does
             );
 
-            // --- G. Send the response ---
             res.json(newResult);
 
         } catch (error) {
@@ -165,7 +161,6 @@ app.post('/analyze', async (req, res) => {
     }
 });
 
-// --- 7. Start the server ---
 app.listen(PORT, () => {
     console.log(`Server is running on http://localhost:${PORT}`);
 });
